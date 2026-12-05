@@ -16,7 +16,8 @@ Updates download on later online visits. They wait during conversions and while 
 - **EPUB 2/3 → PDF:** Parse the container/package and follow the complete spine order. Produce selectable text with headings, lists, bold, italics, paragraphs, and embedded PNG/JPEG/GIF/WebP raster images. Images are bounded and converted locally. Publisher stylesheets, complex tables/layouts, embedded fonts, SVG, audio, video, active content, and remote/data-URL images are not reproduced. Conversion notes identify omitted active/remote/unsupported content. Bundled Roboto fonts cover common Latin/Greek/Cyrillic text; other scripts or symbols may render incorrectly and trigger a warning. Complex script shaping and right-to-left publication layout are not guaranteed.
 - Password-protected PDFs, PDFs restricting copying, ZIP encryption, and EPUB DRM are rejected honestly. Font-obfuscation metadata is tolerated only for the two standard font-obfuscation algorithms; publisher fonts are not used or deobfuscated.
 - Input ceiling in both directions: **500 MiB (524,288,000 bytes)**, shown as 500 MB in the interface. This is file acceptance, not a guarantee that every 500 MB book fits every phone. Output size is chosen by content; it is never padded or scaled to match the source.
-- Independent protections remain: **200 PDF pages**, 2,000 ZIP entries, a 2 MiB ZIP directory, 1 GiB total declared expanded EPUB, 64 MiB per archive entry (packed or expanded), 250:1 expansion above 1 MiB, 2 MiB per XML/chapter file, 500 spine items, 2 million text characters, 400 raster image occurrences, 16 megapixels per source image, a 96 MiB aggregate optimized EPUB-image budget, and 256 MiB output. Unusually large PDF range requests above 64 MiB are rejected. These guards may reject a file below 500 MB; split or optimize it first.
+- There is **no fixed PDF page-count cap**. Long PDFs render one page at a time and can be cancelled. Completion depends on actual output size, resources, ZIP packaging limits and available device memory.
+- Independent protections remain: 2,000 ZIP entries, a 2 MiB ZIP directory, 1 GiB total declared expanded EPUB, 64 MiB per archive entry (packed or expanded), 250:1 expansion above 1 MiB, 2 MiB per XML/chapter file, 500 spine items, 2 million text characters, 400 raster image occurrences, 16 megapixels per source image, a 96 MiB aggregate optimized EPUB-image budget, and 256 MiB output. Unusually large PDF range requests above 64 MiB are rejected. These guards may reject a file below 500 MB; split or optimize it first. The output writer also checks the ZIP32 entry ceiling (65,534 files) and accounts for headers and the full central directory before accepting each output entry. A very long generated EPUB may exceed the existing EPUB-input guards (500 reading-order sections, 400 images, or 2,000 archive entries) when converting back; these are separate resource limits, not the removed PDF page-count cap.
 
 ## Large-file handling and compression
 
@@ -59,6 +60,10 @@ python3 tests/fixtures.py
 npm test
 node tests/updates.mjs
 python3 tests/check_outputs.py
+python3 tests/long-fixture.py
+node tests/long.mjs
+python3 tests/check_long.py
+node tests/zip-writer.mjs
 # Large real synthetic raster books (about 1 GB total fixtures; never uploaded):
 python3 tests/large-fixtures.py
 node tests/large.mjs

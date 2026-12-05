@@ -29,7 +29,7 @@ export async function epubToDefinition(file,title,signal,progress){
  const container=xml(await read('META-INF/container.xml'),'EPUB container');const root=elements(container,'rootfile')[0];if(!root)fail('This EPUB has no package document.');
  const opfPath=resolvePath('',root.getAttribute('full-path')||''); const opf=xml(await read(opfPath),'EPUB package');const pkg=elements(opf,'package')[0];if(!pkg||!/^([23])\./.test(pkg.getAttribute('version')||''))fail('Only EPUB 2 and EPUB 3 are supported.');
  const manifest=new Map();for(const it of elements(opf,'item')){const id=it.getAttribute('id');if(!id||manifest.has(id))fail('Invalid EPUB manifest IDs.');manifest.set(id,{path:resolvePath(opfPath,it.getAttribute('href')||''),type:it.getAttribute('media-type')});}
- const spine=elements(opf,'itemref');if(!spine.length||spine.length>500)fail('The EPUB reading order is missing or too large.');
+ const spine=elements(opf,'itemref');if(!spine.length)fail('The EPUB reading order is missing.');if(spine.length>500)fail('This EPUB exceeds the separate 500 reading-order section safety limit. Split the book first.');
  const bookTitle=(elements(opf,'title')[0]?.textContent?.trim()||title).slice(0,1024);
  const warnings=new Set(['Publisher CSS, embedded fonts, and complex layouts are simplified.']);let textCount=0,imageCount=0;const content=[];const imageCache=new Map();const imageBlobs={};let imageBytes=0;
  const resource=async(path)=>{

@@ -17,11 +17,10 @@ export async function pdfToEpub(file,title,signal,progress){
    if(!stopped&&!signal.aborted)range.onDataRange(begin,chunk);
   }).catch(error=>{rangeFailure=error;task.destroy();});
  };
- const task=pdfjs.getDocument({range,rangeChunkSize:256*1024,length:file.size,isEvalSupported:false,enableXfa:false,cMapUrl:base+'cmaps/',cMapPacked:true,standardFontDataUrl:base+'standard_fonts/',wasmUrl:base+'wasm/',stopAtErrors:true,maxImageSize:16e6,canvasMaxAreaInBytes:16*1024*1024,useSystemFonts:false,disableAutoFetch:true,disableStream:true});
+ const task=pdfjs.getDocument({range,rangeChunkSize:256*1024,length:file.size,isEvalSupported:false,enableXfa:false,enableHWA:false,enableWebGPU:false,cMapUrl:base+'cmaps/',cMapPacked:true,standardFontDataUrl:base+'standard_fonts/',wasmUrl:base+'wasm/',stopAtErrors:true,maxImageSize:16e6,canvasMaxAreaInBytes:16*1024*1024,useSystemFonts:false,disableAutoFetch:true,disableStream:true});
  const cancel=()=>task.destroy();signal.addEventListener('abort',cancel,{once:true});
  try{
   const doc=await task.promise;if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-  if(doc.numPages>200)throw new Error('This PDF has more than 200 pages. Split it into smaller files first.');
   const permissions=await doc.getPermissions();if(permissions&&!(permissions.has?.(pdfjs.PermissionFlag.COPY)??permissions.includes?.(pdfjs.PermissionFlag.COPY)))throw new Error('This PDF restricts copying. Use an unrestricted copy from its author.');
   const archive=new BlobZip(signal);
   await archive.add('mimetype','application/epub+zip');
@@ -31,7 +30,8 @@ export async function pdfToEpub(file,title,signal,progress){
    if(signal.aborted)throw new DOMException('Cancelled','AbortError');progress(5+Math.round(85*(i-1)/doc.numPages),`Rendering page ${i} of ${doc.numPages}`);
    const page=await doc.getPage(i),unit=page.getViewport({scale:1});if(!Number.isFinite(unit.width*unit.height)||unit.width<=0||unit.height<=0)throw new Error('A PDF page has invalid dimensions.');
    const scale=Math.min(2,Math.sqrt(4e6/(unit.width*unit.height)),4096/unit.width,4096/unit.height);const viewport=page.getViewport({scale});
-   const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.floor(viewport.width));canvas.height=Math.max(1,Math.floor(viewport.height));const context=canvas.getContext('2d');
+   // Keep readback and transform state deterministic across long WebKit conversions.
+   const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.floor(viewport.width));canvas.height=Math.max(1,Math.floor(viewport.height));const context=canvas.getContext('2d',{alpha:false,willReadFrequently:true});context.setTransform(1,0,0,1,0,0);
    const render=page.render({canvasContext:context,viewport,background:'rgb(255,255,255)',annotationMode:pdfjs.AnnotationMode.ENABLE});const stop=()=>render.cancel();signal.addEventListener('abort',stop,{once:true});
    try{await render.promise;}finally{signal.removeEventListener('abort',stop)}
    const encode=type=>new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Your device couldn’t render this page. Try a smaller PDF.')),type,.9));

@@ -61,7 +61,8 @@ try {
   await page.evaluate(() => { window.folioReads = { count: 0, total: 0, max: 0 }; });
   await page.locator('#file').setInputFiles('test-results/oversized.pdf'); await page.locator('#error').waitFor();
   assert.match(await page.locator('#error-message').textContent(), /500 MB/); assert.equal(await page.evaluate(() => folioReads.total), 0);
-  await page.locator('#file').setInputFiles(join(fixtureRoot, 'too-many-pages.pdf')); await page.locator('#selection').waitFor(); await page.locator('#convert').click(); await page.locator('#error').waitFor(); assert.match(await page.locator('#error-message').textContent(), /200 pages/); await page.locator('#change').click();
+  // A 201-page PDF now converts successfully; only independent resource guards apply.
+  await page.locator('#file').setInputFiles(join(fixtureRoot, '201-pages.pdf')); await page.locator('#selection').waitFor(); await page.locator('#convert').click(); await page.locator('#result').waitFor(); assert.match(await page.locator('#result-info').textContent(), /201 pages preserved/); await clear();
   for (const name of ['near-500.epub', 'near-500.pdf']) {
     await page.locator('#file').setInputFiles(join(fixtureRoot, name)); await page.locator('#selection').waitFor(); await page.locator('#convert').click();
     await page.locator('#progress-label').filter({ hasText: name.endsWith('pdf') ? 'Rendering page' : 'Reading chapter' }).waitFor(); await page.locator('#cancel').click(); await page.locator('#selection').waitFor(); assert.match(await page.locator('#notice').textContent(), /cancelled/); await page.locator('#change').click();
@@ -69,8 +70,8 @@ try {
   if (engine === webkit && !process.env.LIVE_URL) await new Promise(r => server.close(r)); else await context.setOffline(true);
   await page.reload(); await page.locator('#choose-area').waitFor(); await instrument(); await run('above-30.pdf', 'offline'); await run('above-30.epub', 'offline');
   assert.deepEqual(errors, []); assert.deepEqual(requests, []);
-  const report = { url, engine: process.env.TEST_BROWSER || 'chromium', physicalIPhone: false, results, errors, requests, ceilingRejectedBeforeReads: true, manyPageGuard: true, cancellationRecovered: true, pass: true };
+  const report = { url, engine: process.env.TEST_BROWSER || 'chromium', physicalIPhone: false, results, errors, requests, ceilingRejectedBeforeReads: true, over200PagesAccepted: true, cancellationRecovered: true, pass: true };
   await writeFile('test-results/large/' + (process.env.LIVE_URL ? 'production' : process.env.TEST_BROWSER || 'chromium') + '-report.json', JSON.stringify(report, null, 2));
-  console.log('PASS: large-file mobile UI, independent output sizes, bounded reads, repeat compression, offline both directions, size/page guards, cancellation and recovery; no document network requests.');
+  console.log('PASS: large-file mobile UI, independent output sizes, bounded reads, repeat compression, offline both directions, size guard and over-200-page acceptance, cancellation and recovery; no document network requests.');
 } catch (e) { await page.screenshot({ path: 'test-results/large/failure.png', fullPage: true }).catch(() => {}); throw e; }
 finally { await browser.close(); server.close(); }

@@ -33,7 +33,7 @@ with zipfile.ZipFile(r/'near-500.epub','w',compression=zipfile.ZIP_STORED) as z:
 pdf.save(r/'near-500.pdf',deflate=False);pdf.close()
 many=fitz.open()
 for i in range(201):many.new_page()
-many.save(r/'too-many-pages.pdf');many.close()
+many.save(r/'201-pages.pdf');many.close()
 files={p.name:p.stat().st_size for p in r.glob('*') if p.suffix in ['.pdf','.epub']}
 assert 30*1024**2<files['above-30.epub']<40*1024**2
 assert 480*1024**2<files['near-500.epub']<=500*1024**2
