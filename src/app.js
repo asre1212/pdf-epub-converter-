@@ -1,4 +1,5 @@
-import {epubToDefinition,MAX_FILE} from './epub.js';
+import {epubToDefinition} from './epub.js';
+import {checkInput,MAX_OUTPUT} from './limits.js';
 import {pdfToEpub} from './pdf.js';
 const $=id=>document.getElementById(id);
 let selected=null,kind=null,output=null,busy=false,aborter=null,pdfWorker=null,downloadUrl=null,waiting=null,registration=null;
@@ -14,8 +15,7 @@ function tryUpdate(){if(waiting){$('update').hidden=false;$('apply-update').disa
 $('file').addEventListener('change',async e=>{
  const file=e.target.files?.[0];if(!file)return;clearError();
  try{
-  if(file.size>MAX_FILE)throw new Error('Choose a file smaller than 30 MB. Split large books or PDFs first.');
-  if(!file.size)throw new Error('That file is empty. Choose a PDF or EPUB with content.');
+  checkInput(file);
   const b=new Uint8Array(await file.slice(0,1024).arrayBuffer());const first=new TextDecoder('latin1').decode(b);
   const detected=first.includes('%PDF-')?'pdf':b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4?'epub':null;
   if(!detected)throw new Error('This doesn’t look like a PDF or EPUB. Renaming a file won’t convert its format.');
@@ -26,21 +26,21 @@ $('file').addEventListener('change',async e=>{
 });
 $('change').onclick=()=>{selected=null;$('file').value='';clearError();view('choose-area');tryUpdate();};
 $('cancel').onclick=()=>{aborter?.abort();pdfWorker?.terminate();};
-async function createPdf(definition,signal){
+async function createPdf(definition,imageBlobs,signal){
  return new Promise((resolve,reject)=>{const worker=new Worker(new URL('./pdf-worker.js',import.meta.url),{type:'module'});pdfWorker=worker;
   const clean=()=>{worker.terminate();pdfWorker=null;signal.removeEventListener('abort',cancel);};
   const cancel=()=>{clean();reject(new DOMException('Conversion cancelled','AbortError'));};signal.addEventListener('abort',cancel,{once:true});
-  worker.onmessage=({data})=>{clean();data.error?reject(new Error(data.error)):resolve(data.blob);};worker.onerror=()=>{clean();reject(new Error('Your device couldn’t finish the PDF. Try a smaller EPUB or reload Folio.'));};worker.postMessage(definition);
+  worker.onmessage=({data})=>{if(data.progress){if(data.progress===84){for(const key of Object.keys(imageBlobs))delete imageBlobs[key];definition.content.length=0;}report(data.progress,data.label);return;}clean();data.error?reject(new Error(data.error)):resolve(data.blob);};worker.onerror=()=>{clean();reject(new Error('Your device couldn’t finish the PDF. Try a smaller EPUB or reload Folio.'));};worker.postMessage({definition,imageBlobs});
  });
 }
 $('convert').onclick=async()=>{
  if(!selected||busy)return;clearError();busy=true;aborter=new AbortController();view('working');tryUpdate();report(1,'Opening your file');
  const title=selected.name.replace(/\.(pdf|epub)$/i,'')||'Converted book';const name=title.replace(/[\x00-\x1f/\\:*?"<>|]/g,'_').slice(0,150)+(kind==='pdf'?'.epub':'.pdf');
  try{
-  const bytes=new Uint8Array(await selected.arrayBuffer());const signal=aborter.signal;let result;
+  const signal=aborter.signal;let result;
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-  if(kind==='pdf')result=await pdfToEpub(bytes,title,signal,report);
-  else {const book=await epubToDefinition(bytes,title,signal,report);report(80,'Laying out your PDF');await new Promise(r=>setTimeout(r,0));if(signal.aborted)throw new DOMException('Cancelled','AbortError');const blob=await createPdf(book.definition,signal);if(blob.size>80*1024*1024)throw new Error('The PDF exceeds the 80 MB output limit. Split the EPUB first.');result={blob,info:`${book.chapters} reading-order sections · ${book.images} embedded images`,warnings:book.warnings};}
+  if(kind==='pdf')result=await pdfToEpub(selected,title,signal,report);
+  else {const book=await epubToDefinition(selected,title,signal,report);report(80,'Laying out your PDF');await new Promise(r=>setTimeout(r,0));if(signal.aborted)throw new DOMException('Cancelled','AbortError');const blob=await createPdf(book.definition,book.imageBlobs,signal);if(blob.size>MAX_OUTPUT)throw new Error('The PDF exceeds the separate 256 MB output safety limit. Split the EPUB first.');result={blob,info:`${book.chapters} reading-order sections · ${book.images} embedded images`,warnings:book.warnings};}
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');clearOutput();output={...result,name};downloadUrl=URL.createObjectURL(result.blob);
   $('result-name').textContent=name;$('result-info').textContent=result.info+' · '+size(result.blob.size);$('save-status').textContent='';$('warnings').hidden=!result.warnings.length;$('warning-list').replaceChildren(...result.warnings.map(s=>{const li=document.createElement('li');li.textContent=s;return li}));view('result');
  }catch(e){view('selection');if(e.name==='AbortError')$('notice').textContent='Conversion cancelled. Your original file is unchanged.';else error(e.message?.includes('maximum allowed size')?'An image exceeds the safe 16 megapixel limit. Resize the PDF’s images and try again.':e.message||'Something went wrong. Try a smaller, unprotected file.');}

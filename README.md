@@ -12,10 +12,22 @@ Updates download on later online visits. They wait during conversions and while 
 
 ## Conversion behavior
 
-- **PDF → EPUB:** PDF.js renders every page sequentially, including scans, into a valid fixed-layout EPUB 3. JPEG pages retain orientation/aspect ratio with up to 4 megapixels per page. The EPUB contains navigation, page navigation, viewport metadata, manifest and spine entries for all pages. This is image-based: no OCR, reflow, searchable text, interactive PDF forms, attachments, or accessibility text reconstruction.
+- **PDF → EPUB:** PDF.js renders every page sequentially, including scans, into a valid fixed-layout EPUB 3. JPEG or PNG pages retain orientation/aspect ratio with up to 4 megapixels per page. The EPUB contains navigation, page navigation, viewport metadata, manifest and spine entries for all pages. This is image-based: no OCR, reflow, searchable text, interactive PDF forms, attachments, or accessibility text reconstruction.
 - **EPUB 2/3 → PDF:** Parse the container/package and follow the complete spine order. Produce selectable text with headings, lists, bold, italics, paragraphs, and embedded PNG/JPEG/GIF/WebP raster images. Images are bounded and converted locally. Publisher stylesheets, complex tables/layouts, embedded fonts, SVG, audio, video, active content, and remote/data-URL images are not reproduced. Conversion notes identify omitted active/remote/unsupported content. Bundled Roboto fonts cover common Latin/Greek/Cyrillic text; other scripts or symbols may render incorrectly and trigger a warning. Complex script shaping and right-to-left publication layout are not guaranteed.
 - Password-protected PDFs, PDFs restricting copying, ZIP encryption, and EPUB DRM are rejected honestly. Font-obfuscation metadata is tolerated only for the two standard font-obfuscation algorithms; publisher fonts are not used or deobfuscated.
-- Input limits: 30 MB, 200 PDF pages, 2,000 archive entries, 100 MB total expanded EPUB, 30 MB per entry, maximum compression ratio 250:1 for entries above 1 MB, 2 MB per XML/chapter file, 500 spine items, 2 million text characters, 400 raster images, 16 megapixels per source image, and 80 MB output. A device may run out of memory sooner; split large books first.
+- Input ceiling in both directions: **500 MiB (524,288,000 bytes)**, shown as 500 MB in the interface. This is file acceptance, not a guarantee that every 500 MB book fits every phone. Output size is chosen by content; it is never padded or scaled to match the source.
+- Independent protections remain: **200 PDF pages**, 2,000 ZIP entries, a 2 MiB ZIP directory, 1 GiB total declared expanded EPUB, 64 MiB per archive entry (packed or expanded), 250:1 expansion above 1 MiB, 2 MiB per XML/chapter file, 500 spine items, 2 million text characters, 400 raster image occurrences, 16 megapixels per source image, a 96 MiB aggregate optimized EPUB-image budget, and 256 MiB output. Unusually large PDF range requests above 64 MiB are rejected. These guards may reject a file below 500 MB; split or optimize it first.
+
+## Large-file handling and compression
+
+PDF input uses `PDFDataRangeTransport` over local `File.slice()` reads. Reads are serialized, auto-fetch/stream download is disabled, and each request is capped at 64 MiB. **PDF.js still reserves a source-sized byte array in its worker and retains fetched source ranges.** A fully used 500 MB scanned PDF can therefore require hundreds of megabytes plus rendering memory and fail on an iPhone. This is not constant-memory PDF processing. The app avoids first creating a whole-file ArrayBuffer on the main thread and reads no remote document URL.
+
+EPUB input reads a small ZIP tail and directory, validates the full manifest/central directory, then opens only container, package, encryption, spine and referenced image resources. Unused attachments/fonts are not decompressed. Local headers, bounds and CRC are verified when a resource is consumed. Stored resources remain File-backed Blob slices, with CRC read in 256 KiB chunks. Deflated resources are inflated in 16 KiB compressed chunks into bounded Blob parts and checked against declared size and checksum. A dishonest expansion is rejected as soon as the bounded chunk output exceeds its declared limit. The entire ZIP is never unpacked or copied into memory.
+
+PDF pages render one at a time at the existing maximum 144 dpi / 4 megapixels / 4096 pixels per edge. The app compares quality-0.90 JPEG with lossless PNG and keeps the smaller; text/line-art pages can remain lossless. A Blob ZIP writer references each completed image and small headers without a second contiguous full-output ZIP allocation. Per-page canvas/image buffers are released; shared font state remains valid between pages.
+
+EPUB text remains selectable. Images retain the existing 2000-pixel-long-edge / quality-0.90 policy. Smaller existing PNGs and JPEGs are preserved when appropriate, avoiding an unnecessary lossy generation; EXIF images are normalized. Optimized images cross to the PDF worker as immutable Blobs, then binary buffers, avoiding base64 expansion. Main-thread image references are dropped after the worker acknowledges loading them. PDF text streams are compressed, and PDF output is collected as Blob parts rather than concatenated into one final Buffer. PDF layout and optimized image resources still occupy bounded memory; output assembly is not a guarantee against OS memory eviction.
+
 
 ## Privacy and parsing
 
@@ -33,7 +45,7 @@ npm run build
 python3 -m http.server 8080 --directory dist
 ```
 
-Builds pin dependencies in `package-lock.json`. All runtime dependencies, PDF worker code, fonts, CMaps, WASM and licenses are copied/bundled into `dist`; nothing loads from a CDN. A content hash versions the service worker cache. `dist`, downloaded test engines, local fixtures, and conversion outputs are excluded from Git.
+Builds pin dependencies in `package-lock.json`. All runtime dependencies, PDF worker code, fonts, CMaps, WASM and licenses are copied/bundled into `dist`; nothing loads from a CDN. A content hash versions the service worker cache. `dist`, downloaded test engines, local fixtures, and conversion outputs are excluded from Git. Font licenses remain bundled.
 
 The repository preserves the original README heading and existing initial commit. `.github/workflows/pages.yml` builds and publishes `dist` via GitHub Actions when `main` changes. Pages source must be **GitHub Actions**. No server is needed.
 
@@ -47,6 +59,10 @@ python3 tests/fixtures.py
 npm test
 node tests/updates.mjs
 python3 tests/check_outputs.py
+# Large real synthetic raster books (about 1 GB total fixtures; never uploaded):
+python3 tests/large-fixtures.py
+node tests/large.mjs
+python3 tests/check_large.py
 # Optional official independent EPUB validation:
 java -jar /path/to/epubcheck.jar test-results/from-pdf.epub
 ```

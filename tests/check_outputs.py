@@ -11,9 +11,12 @@ with zipfile.ZipFile(r/'from-pdf.epub')as z:
  spine=opf.findall('opf:spine/opf:itemref',ns);assert len(spine)==3
  original=fitz.open(r/'three-pages.pdf')
  for i in range(1,4):
-  page=E.fromstring(z.read(f'EPUB/page-{i}.xhtml'));assert page.find('x:body/x:img',ns).attrib['src']==f'images/page-{i}.jpg'
-  jpg=Image.open(io.BytesIO(z.read(f'EPUB/images/page-{i}.jpg'))).convert('RGB');p=original[i-1];pix=p.get_pixmap(matrix=fitz.Matrix(jpg.width/p.rect.width,jpg.height/p.rect.height),alpha=False);expected=Image.frombytes('RGB',(pix.width,pix.height),pix.samples).resize(jpg.size)
-  diff=sum(ImageStat.Stat(ImageChops.difference(jpg,expected)).mean)/3;assert diff<7,(i,diff)
+  page=E.fromstring(z.read(f'EPUB/page-{i}.xhtml'));src=page.find('x:body/x:img',ns).attrib['src'];assert src in [f'images/page-{i}.jpg',f'images/page-{i}.png']
+  jpg=Image.open(io.BytesIO(z.read('EPUB/'+src))).convert('RGB');p=original[i-1];pix=p.get_pixmap(matrix=fitz.Matrix(jpg.width/p.rect.width,jpg.height/p.rect.height),alpha=False);expected=Image.frombytes('RGB',(pix.width,pix.height),pix.samples).resize(jpg.size)
+  diff_image=ImageChops.difference(jpg,expected);diff=sum(ImageStat.Stat(diff_image).mean)/3;assert diff<7,(i,diff)
+  # White page area must not hide moved, flipped, or missing text. Check every horizontal band.
+  band_errors=[sum(ImageStat.Stat(diff_image.crop((0,j*jpg.height//10,jpg.width,(j+1)*jpg.height//10))).mean)/3 for j in range(10)]
+  assert max(band_errors)<7,(i,band_errors)
   checks.append(f'EPUB page {i}: visual mean pixel error {diff:.3f}/255')
  for name in z.namelist():
   if name.endswith(('.xml','.opf','.xhtml')):E.fromstring(z.read(name))

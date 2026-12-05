@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { zipSync, strToU8 } from 'fflate';
+import { openEpub } from '../src/zip-reader.js';
+const signal = new AbortController().signal;
+const bytes = zipSync({ mimetype: [strToU8('application/epub+zip'), { level: 0 }], 'chapter.xhtml': strToU8('<html/>'), 'unused.bin': new Uint8Array(1024 * 1024) }, { level: 0 });
+let reads = 0;
+const file = new Blob([bytes]);const slice = file.slice.bind(file);file.slice = (...args) => { const result = slice(...args); reads += result.size; return result; };
+const zip = await openEpub(file, signal);assert.equal(await zip.readText('chapter.xhtml'), '<html/>');assert.ok(reads < 100000, 'Unused stored attachment was read or decompressed');
+const damaged = bytes.slice();const view = new DataView(damaged.buffer);let central = damaged.findIndex((_, i) => i + 4 <= damaged.length && view.getUint32(i, true) === 0x02014b50);
+const second = central + 46 + view.getUint16(central + 28, true) + view.getUint16(central + 30, true) + view.getUint16(central + 32, true);
+const local = view.getUint32(second + 42, true);view.setUint32(second + 16, 123, true);view.setUint32(local + 14, 123, true);
+await assert.rejects(async () => (await openEpub(new Blob([damaged]), signal)).readText('chapter.xhtml'), /checksum/);
+// Dishonest declared length: bounded inflation rejects actual output, independent of advertised ratio.
+const bomb = zipSync({ 'bomb.bin': new Uint8Array(8 * 1024 * 1024) }, { level: 6 });const b = new DataView(bomb.buffer);
+const end = bomb.length - 22, dir = b.getUint32(end + 16, true);b.setUint32(dir + 24, 65536, true);b.setUint32(22, 65536, true);
+await assert.rejects(async () => (await openEpub(new Blob([bomb]), signal)).readBlob('bomb.bin'), /expands beyond/);
+const overlap = bytes.slice();const o = new DataView(overlap.buffer);o.setUint32(second + 42, 0, true);
+await assert.rejects(() => openEpub(new Blob([overlap]), signal), /Overlapping/);
+const cancelled = new AbortController();cancelled.abort();await assert.rejects(() => openEpub(file, cancelled.signal), { name: 'AbortError' });
+console.log('PASS lazy ZIP: unused entry not read; checksums verified on use; dishonest expansion rejected; overlap rejected; cancellation respected.');

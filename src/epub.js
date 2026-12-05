@@ -1,32 +1,7 @@
-import {unzipSync, strFromU8} from 'fflate';
+import { openEpub } from './zip-reader.js';
+import { MAX_FILE, MAX_IMAGE_BYTES, checkAbort } from './limits.js';
+export { MAX_FILE };
 const fail=m=>{throw new Error(m)};
-export const MAX_FILE=30*1024*1024;
-const MAX_EXPANDED=100*1024*1024;
-function crc32(a){let c=0xffffffff;for(const b of a){c^=b;for(let j=0;j<8;j++)c=c>>>1^(c&1?0xedb88320:0)}return (c^0xffffffff)>>>0;}
-export function inspectZip(bytes){
- const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength); let end=-1;
- for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--)if(v.getUint32(i,true)===0x06054b50&&i+22+v.getUint16(i+20,true)===bytes.length){end=i;break;}
- if(end<0)fail('This EPUB is incomplete or has an invalid ZIP archive.');
- const count=v.getUint16(end+10,true),start=v.getUint32(end+16,true),size=v.getUint32(end+12,true);
- if(v.getUint16(end+4,true)||v.getUint16(end+6,true)||v.getUint16(end+8,true)!==count||count===65535||start+size!==end||count>2000)fail('This EPUB uses an unsupported or oversized ZIP archive.');
- let pos=start,total=0;const entries=new Map();
- for(let i=0;i<count;i++){
-  if(pos+46>end||v.getUint32(pos,true)!==0x02014b50)fail('Invalid EPUB archive directory.');
-  const flags=v.getUint16(pos+8,true),method=v.getUint16(pos+10,true),crc=v.getUint32(pos+16,true),packed=v.getUint32(pos+20,true),length=v.getUint32(pos+24,true),nl=v.getUint16(pos+28,true),xl=v.getUint16(pos+30,true),cl=v.getUint16(pos+32,true),local=v.getUint32(pos+42,true);
-  if(pos+46+nl+xl+cl>end||local+30>start)fail('Invalid EPUB archive entry.');
-  const name=strFromU8(bytes.subarray(pos+46,pos+46+nl));
-  if(!name||name.length>500||name.includes('\\')||name.startsWith('/')||name.split('/').some(s=>s==='..'||s==='.')||/[\x00-\x1f]/.test(name)||entries.has(name))fail('Unsafe or duplicate paths in EPUB archive.');
-  if(flags&1)fail('This EPUB archive is encrypted. DRM and password protection aren’t supported.');
-  if(![0,8].includes(method)||length>30*1024*1024||(length>1024*1024&&length>Math.max(1,packed)*250))fail('An EPUB entry exceeds safe decompression limits.');
-  total+=length;if(total>MAX_EXPANDED)fail('This EPUB expands beyond the 100 MB safety limit. Try a smaller book.');
-  if(v.getUint32(local,true)!==0x04034b50||v.getUint16(local+8,true)!==method||v.getUint16(local+6,true)!==flags)fail('Inconsistent EPUB archive headers.');
-  const localN=v.getUint16(local+26,true),localX=v.getUint16(local+28,true),body=local+30+localN+localX;
-  if(body+packed>start||strFromU8(bytes.subarray(local+30,local+30+localN))!==name)fail('Invalid EPUB archive data.');
-  entries.set(name,{length,crc});pos+=46+nl+xl+cl;
- }
- if(pos!==end)fail('Invalid EPUB archive directory length.');
- return entries;
-}
 function xml(s,label){
  if(/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(s))fail(label+' contains unsupported XML entities.');
  // Common EPUB 2 XHTML declarations are removed, never resolved over the network.
@@ -46,35 +21,51 @@ export function resolvePath(base,ref){
 }
 const tick=()=>new Promise(r=>setTimeout(r,0));
 function abort(signal){if(signal.aborted)throw new DOMException('Conversion cancelled','AbortError')}
-export async function epubToDefinition(bytes,title,signal,progress){
- const meta=inspectZip(bytes);progress(4,'Checking EPUB archive');await tick();abort(signal);
- const zip=unzipSync(bytes);for(const [name,m] of meta){const data=zip[name];if(!data||data.length!==m.length||crc32(data)!==m.crc)fail('The EPUB archive is damaged (checksum mismatch).');}
- const read=(name,limit=2*1024*1024)=>{if(!zip[name])fail('Missing EPUB file: '+name);if(zip[name].length>limit)fail('An EPUB text file exceeds the 2 MB safety limit.');return strFromU8(zip[name]);};
- if(!zip.mimetype||strFromU8(zip.mimetype)!=='application/epub+zip')fail('This ZIP file is not a valid EPUB book.');
- if(zip['META-INF/encryption.xml']){const e=xml(read('META-INF/encryption.xml'),'Encryption metadata');for(const method of elements(e,'EncryptionMethod')){if(!['http://www.idpf.org/2008/embedding','http://ns.adobe.com/pdf/enc#RC'].includes(method.getAttribute('Algorithm')))fail('This EPUB has DRM or encrypted content. Use an unprotected copy from its publisher.');}}
- const container=xml(read('META-INF/container.xml'),'EPUB container');const root=elements(container,'rootfile')[0];if(!root)fail('This EPUB has no package document.');
- const opfPath=resolvePath('',root.getAttribute('full-path')||''); const opf=xml(read(opfPath),'EPUB package');const pkg=elements(opf,'package')[0];if(!pkg||!/^([23])\./.test(pkg.getAttribute('version')||''))fail('Only EPUB 2 and EPUB 3 are supported.');
+export async function epubToDefinition(file,title,signal,progress){
+ progress(4,'Checking EPUB archive');const zip=await openEpub(file,signal);await tick();abort(signal);
+ const read=name=>zip.readText(name);
+ if(!zip.entries.has('mimetype')||await read('mimetype')!=='application/epub+zip')fail('This ZIP file is not a valid EPUB book.');
+ if(zip.entries.has('META-INF/encryption.xml')){const e=xml(await read('META-INF/encryption.xml'),'Encryption metadata');for(const method of elements(e,'EncryptionMethod')){if(!['http://www.idpf.org/2008/embedding','http://ns.adobe.com/pdf/enc#RC'].includes(method.getAttribute('Algorithm')))fail('This EPUB has DRM or encrypted content. Use an unprotected copy from its publisher.');}}
+ const container=xml(await read('META-INF/container.xml'),'EPUB container');const root=elements(container,'rootfile')[0];if(!root)fail('This EPUB has no package document.');
+ const opfPath=resolvePath('',root.getAttribute('full-path')||''); const opf=xml(await read(opfPath),'EPUB package');const pkg=elements(opf,'package')[0];if(!pkg||!/^([23])\./.test(pkg.getAttribute('version')||''))fail('Only EPUB 2 and EPUB 3 are supported.');
  const manifest=new Map();for(const it of elements(opf,'item')){const id=it.getAttribute('id');if(!id||manifest.has(id))fail('Invalid EPUB manifest IDs.');manifest.set(id,{path:resolvePath(opfPath,it.getAttribute('href')||''),type:it.getAttribute('media-type')});}
  const spine=elements(opf,'itemref');if(!spine.length||spine.length>500)fail('The EPUB reading order is missing or too large.');
- const bookTitle=elements(opf,'title')[0]?.textContent?.trim()||title;
- const warnings=new Set(['Publisher CSS, embedded fonts, and complex layouts are simplified.']);let textCount=0,imageCount=0;const content=[];const imageCache=new Map();
+ const bookTitle=(elements(opf,'title')[0]?.textContent?.trim()||title).slice(0,1024);
+ const warnings=new Set(['Publisher CSS, embedded fonts, and complex layouts are simplified.']);let textCount=0,imageCount=0;const content=[];const imageCache=new Map();const imageBlobs={};let imageBytes=0;
  const resource=async(path)=>{
   if(imageCache.has(path))return imageCache.get(path);
-  const data=zip[path];if(!data)fail('An embedded image is missing: '+path);
+  if(!zip.entries.has(path))fail('An embedded image is missing: '+path);
+  const source=await zip.readBlob(path);const data=new Uint8Array(await source.slice(0,256*1024).arrayBuffer());
   const signature=Array.from(data.slice(0,12));let mime=signature[0]===137&&signature[1]===80?'image/png':signature[0]===255&&signature[1]===216?'image/jpeg':String.fromCharCode(...signature.slice(0,3))==='GIF'?'image/gif':String.fromCharCode(...signature.slice(0,4))==='RIFF'&&String.fromCharCode(...signature.slice(8,12))==='WEBP'?'image/webp':null;
   if(!mime){warnings.add('SVG and other unsupported images were omitted.');return null;}
   // Read raster dimensions before allocating a decoder/canvas.
   const dv=new DataView(data.buffer,data.byteOffset,data.byteLength);let w=0,h=0;
   try{if(mime==='image/png'){w=dv.getUint32(16);h=dv.getUint32(20)}else if(mime==='image/gif'){w=dv.getUint16(6,true);h=dv.getUint16(8,true)}else if(mime==='image/jpeg'){let p=2;while(p+9<data.length){if(data[p++]!==255)continue;const marker=data[p++];if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)){h=dv.getUint16(p+3);w=dv.getUint16(p+5);break;}const len=dv.getUint16(p);if(len<2)break;p+=len;}}else{const code=String.fromCharCode(...data.slice(12,16));if(code==='VP8X'){w=1+(data[24]|data[25]<<8|data[26]<<16);h=1+(data[27]|data[28]<<8|data[29]<<16)}else if(code==='VP8 '){w=dv.getUint16(26,true)&16383;h=dv.getUint16(28,true)&16383}else if(code==='VP8L'){const b=dv.getUint32(21,true);w=(b&16383)+1;h=(b>>>14&16383)+1;}}}catch{fail('An embedded image is damaged.');}
   if(!w||!h||w*h>16e6||w>16000||h>16000)fail('An embedded image exceeds the safe 16 megapixel limit or has invalid dimensions.');
-  const url=URL.createObjectURL(new Blob([data],{type:mime}));try{const im=new Image();im.src=url;await im.decode();abort(signal);const scale=Math.min(1,2000/Math.max(w,h));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);const value=canvas.toDataURL('image/jpeg',.9);canvas.width=canvas.height=1;imageCache.set(path,value);return value;}finally{URL.revokeObjectURL(url)}
+  const url=URL.createObjectURL(source);
+  try{
+   const im=new Image();im.src=url;await im.decode();abort(signal);
+   const naturalW=im.naturalWidth,naturalH=im.naturalHeight;
+   if(!naturalW||!naturalH||naturalW*naturalH>16e6)fail('An embedded image exceeds the safe 16 megapixel limit.');
+   const scale=Math.min(1,2000/Math.max(naturalW,naturalH));const canvas=document.createElement('canvas');
+   canvas.width=Math.max(1,Math.round(naturalW*scale));canvas.height=Math.max(1,Math.round(naturalH*scale));
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);
+   let value=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Your device couldn’t process an embedded image.')),'image/jpeg',.9));
+   canvas.width=canvas.height=1;im.src='';abort(signal);
+   // Preserve small PNG line art and compact JPEGs without another lossy generation.
+   const hasExif=mime==='image/jpeg'&&new TextDecoder('latin1').decode(data).includes('Exif');
+   if(scale===1&&naturalW===w&&naturalH===h&&!hasExif&&['image/png','image/jpeg'].includes(mime)&&source.size<=value.size)value=source;
+   imageBytes+=value.size;if(imageBytes>MAX_IMAGE_BYTES)fail('The book’s optimized images exceed the separate 96 MB working-image budget. Split the book first.');
+   const key='image'+imageCache.size;imageBlobs[key]=value;imageCache.set(path,key);return key;
+  }finally{URL.revokeObjectURL(url)}
+
  };
  const blocks=new Set(['p','div','section','article','h1','h2','h3','h4','h5','h6','blockquote','pre','ul','ol','li','table','tr','td','th','figure','figcaption','dl','dt','dd','hr']);
  const skip=new Set(['script','style','head','iframe','object','embed','audio','video','canvas','form','input','button','textarea','select','noscript','template']);
  for(let i=0;i<spine.length;i++){
   abort(signal);const item=manifest.get(spine[i].getAttribute('idref'));if(!item)fail('The EPUB reading order points to a missing chapter.');
   if(!['application/xhtml+xml','text/html'].includes(item.type))fail('A reading-order item is not a supported XHTML chapter.');
-  const d=xml(read(item.path),'Chapter '+(i+1));const body=elements(d,'body')[0];if(!body)fail('An EPUB chapter has no body.');
+  const d=xml(await read(item.path),'Chapter '+(i+1));const body=elements(d,'body')[0];if(!body)fail('An EPUB chapter has no body.');
   let runs=[],blockStyle={};const flush=()=>{if(runs.some(r=>r.text.trim())){content.push({text:runs,margin:[0,0,0,8],...blockStyle});}runs=[];};
   async function walk(n,style={},depth=0){
    if(depth>80)fail('An EPUB chapter is nested too deeply.');
@@ -105,5 +96,5 @@ export async function epubToDefinition(bytes,title,signal,progress){
   progress(10+Math.round(65*(i+1)/spine.length),`Reading chapter ${i+1} of ${spine.length}`);await tick();
  }
  if(!content.length)fail('No supported text or images were found in this EPUB.');
- return {definition:{info:{title:bookTitle,creator:'Folio · local conversion'},pageSize:'A4',pageMargins:[48,48,48,48],defaultStyle:{font:'Roboto',fontSize:11,lineHeight:1.25},content},warnings:[...warnings],chapters:spine.length,images:imageCount};
+ return {imageBlobs,definition:{info:{title:bookTitle,creator:'Folio · local conversion'},pageSize:'A4',pageMargins:[48,48,48,48],defaultStyle:{font:'Roboto',fontSize:11,lineHeight:1.25},content},warnings:[...warnings],chapters:spine.length,images:imageCount};
 }

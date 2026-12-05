@@ -24,4 +24,5 @@ book('entity.epub',mutate=lambda d:d.update({'Book/first.xhtml':b'<!DOCTYPE html
 book('malformed.epub',mutate=lambda d:d.update({'Book/first.xhtml':b'<html><body><p>Broken</body></html>'}))
 book('bomb.epub',mutate=lambda d:d.update({'huge.txt':b'0'*(31*1024*1024)}))
 (ROOT/'unsupported.txt').write_text('hello')
-(ROOT/'oversized.pdf').write_bytes(b'%PDF-1.7\n'+b'0'*(30*1024*1024))
+with (ROOT/'oversized.pdf').open('wb') as f:
+ f.truncate(500*1024*1024+1)  # Sparse file: metadata guard, no giant allocation.
