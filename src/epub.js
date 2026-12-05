@@ -1,5 +1,5 @@
 import { openEpub } from './zip-reader.js';
-import { MAX_FILE, MAX_IMAGE_BYTES, checkAbort } from './limits.js';
+import { MAX_FILE, MAX_IMAGE_BYTES, MAX_MARKUP_BYTES, MAX_LAYOUT_BYTES, MiB } from './limits.js';
 export { MAX_FILE };
 const fail=m=>{throw new Error(m)};
 function xml(s,label){
@@ -23,13 +23,23 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
 function abort(signal){if(signal.aborted)throw new DOMException('Conversion cancelled','AbortError')}
 export async function epubToDefinition(file,title,signal,progress){
  progress(4,'Checking EPUB archive');const zip=await openEpub(file,signal);await tick();abort(signal);
- const read=name=>zip.readText(name);
+ let markupBytes=0,layoutBytes=0;
+ const read=async name=>{
+  const blob=await zip.readBlob(name,2*MiB);markupBytes+=blob.size;
+  if(markupBytes>MAX_MARKUP_BYTES)fail('The EPUB exceeds the 32 MB cumulative markup-byte safety budget. Split or simplify the book.');
+  return await blob.text();
+ };
+ // Bound logical structure work in bytes without a page, section or image-count quota.
+ const chargeLayout=n=>{
+  layoutBytes+=n;
+  if(layoutBytes>MAX_LAYOUT_BYTES)fail('The EPUB exceeds the 32 MB layout-work safety budget. Split or simplify the book.');
+ };
  if(!zip.entries.has('mimetype')||await read('mimetype')!=='application/epub+zip')fail('This ZIP file is not a valid EPUB book.');
  if(zip.entries.has('META-INF/encryption.xml')){const e=xml(await read('META-INF/encryption.xml'),'Encryption metadata');for(const method of elements(e,'EncryptionMethod')){if(!['http://www.idpf.org/2008/embedding','http://ns.adobe.com/pdf/enc#RC'].includes(method.getAttribute('Algorithm')))fail('This EPUB has DRM or encrypted content. Use an unprotected copy from its publisher.');}}
  const container=xml(await read('META-INF/container.xml'),'EPUB container');const root=elements(container,'rootfile')[0];if(!root)fail('This EPUB has no package document.');
  const opfPath=resolvePath('',root.getAttribute('full-path')||''); const opf=xml(await read(opfPath),'EPUB package');const pkg=elements(opf,'package')[0];if(!pkg||!/^([23])\./.test(pkg.getAttribute('version')||''))fail('Only EPUB 2 and EPUB 3 are supported.');
  const manifest=new Map();for(const it of elements(opf,'item')){const id=it.getAttribute('id');if(!id||manifest.has(id))fail('Invalid EPUB manifest IDs.');manifest.set(id,{path:resolvePath(opfPath,it.getAttribute('href')||''),type:it.getAttribute('media-type')});}
- const spine=elements(opf,'itemref');if(!spine.length)fail('The EPUB reading order is missing.');if(spine.length>500)fail('This EPUB exceeds the separate 500 reading-order section safety limit. Split the book first.');
+ const spine=elements(opf,'itemref');if(!spine.length)fail('The EPUB reading order is missing.');
  const bookTitle=(elements(opf,'title')[0]?.textContent?.trim()||title).slice(0,1024);
  const warnings=new Set(['Publisher CSS, embedded fonts, and complex layouts are simplified.']);let textCount=0,imageCount=0;const content=[];const imageCache=new Map();const imageBlobs={};let imageBytes=0;
  const resource=async(path)=>{
@@ -68,6 +78,7 @@ export async function epubToDefinition(file,title,signal,progress){
   const d=xml(await read(item.path),'Chapter '+(i+1));const body=elements(d,'body')[0];if(!body)fail('An EPUB chapter has no body.');
   let runs=[],blockStyle={};const flush=()=>{if(runs.some(r=>r.text.trim())){content.push({text:runs,margin:[0,0,0,8],...blockStyle});}runs=[];};
   async function walk(n,style={},depth=0){
+   chargeLayout(192+(n.nodeType===3?n.textContent.length*2:0));
    if(depth>80)fail('An EPUB chapter is nested too deeply.');
    if(n.nodeType===3){let t=n.textContent.replace(/\s+/g,' ');textCount+=t.length;if(textCount>2e6)fail('The EPUB contains too much text for this device (2 million character limit).');if(/[^\u0000-\u052f\u1e00-\u1eff\u2000-\u206f\u20a0-\u20cf\u2100-\u214f\u2190-\u22ff\ufb00-\ufb06]/u.test(t))warnings.add('This book contains characters outside the bundled font’s usual coverage. Check the PDF for missing glyphs or script layout.');runs.push({text:t,...style});return;}
    if(n.nodeType!==1)return;const tag=n.localName.toLowerCase();if(skip.has(tag)){if(['script','iframe','object'].includes(tag))warnings.add('Active book content was removed.');return;}
@@ -75,7 +86,7 @@ export async function epubToDefinition(file,title,signal,progress){
    if(tag==='img'||tag==='image'){
     flush();const ref=n.getAttribute('src')||n.getAttribute('href')||n.getAttribute('xlink:href');if(!ref)return;
     if(/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(ref)){warnings.add('Remote and data-URL images were omitted; nothing was fetched.');return;}
-    const data=await resource(resolvePath(item.path,ref));if(data){if(++imageCount>400)fail('The EPUB exceeds the 400 image safety limit.');content.push({image:data,fit:[499,700],margin:[0,5,0,12]});}return;
+    const data=await resource(resolvePath(item.path,ref));if(data){imageCount++;content.push({image:data,fit:[499,700],margin:[0,5,0,12]});}return;
    }
    if(tag==='br'){runs.push({text:'\n',...style});return;}
    const isBlock=blocks.has(tag);const oldBlock=blockStyle;if(isBlock)flush();

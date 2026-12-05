@@ -11,7 +11,8 @@ export async function openEpub(file, signal) {
   for (let i = tail.length - 22; i >= 0; i--) if (v.getUint32(i, true) === 0x06054b50 && i + 22 + v.getUint16(i + 20, true) === tail.length) { end = i; break; }
   if (end < 0) fail('This EPUB is incomplete or has an invalid ZIP archive.');
   const count = v.getUint16(end + 10, true), start = v.getUint32(end + 16, true), size = v.getUint32(end + 12, true);
-  if (v.getUint16(end + 4, true) || v.getUint16(end + 6, true) || v.getUint16(end + 8, true) !== count || count === 65535 || count > 2000 || !count || size > MAX_DIRECTORY || start + size !== tailStart + end) fail('This EPUB uses an unsupported or oversized ZIP archive.');
+  if (v.getUint16(end + 4, true) || v.getUint16(end + 6, true) || v.getUint16(end + 8, true) !== count || count === 65535 || !count || start + size !== tailStart + end) fail('This EPUB uses an unsupported or oversized ZIP archive.');
+  if (size > MAX_DIRECTORY) fail('The EPUB central directory exceeds the 2 MB structural-byte limit. Split or simplify the archive.');
   const directory = new Uint8Array(await file.slice(start, start + size).arrayBuffer()), d = new DataView(directory.buffer);
   const entries = new Map(); let p = 0, total = 0;
   for (let i = 0; i < count; i++) {

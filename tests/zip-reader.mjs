@@ -18,4 +18,6 @@ await assert.rejects(async () => (await openEpub(new Blob([bomb]), signal)).read
 const overlap = bytes.slice();const o = new DataView(overlap.buffer);o.setUint32(second + 42, 0, true);
 await assert.rejects(() => openEpub(new Blob([overlap]), signal), /Overlapping/);
 const cancelled = new AbortController();cancelled.abort();await assert.rejects(() => openEpub(file, cancelled.signal), { name: 'AbortError' });
-console.log('PASS lazy ZIP: unused entry not read; checksums verified on use; dishonest expansion rejected; overlap rejected; cancellation respected.');
+const manyEntries=zipSync(Object.fromEntries(Array.from({length:3001},(_,i)=>['extra/'+i,new Uint8Array()])),{level:0});
+const manyZip=await openEpub(new Blob([manyEntries]),signal);assert.equal(manyZip.entries.size,3001);assert.equal((await manyZip.readBlob('extra/3000')).size,0);
+console.log('PASS lazy ZIP: 3001 entries accepted within structural bytes; unused entry not read; checksums verified on use; dishonest expansion rejected; overlap rejected; cancellation respected.');
