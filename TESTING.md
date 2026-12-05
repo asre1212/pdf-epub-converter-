@@ -1,6 +1,6 @@
 # Verification record
 
-Synthetic fixtures only. The local test artifacts remain under ignored `test-results/`; they are not deployed or committed.
+Synthetic fixtures only. The local test artifacts remain under ignored `test-results/`; they are not deployed or committed. Production Pages publishes the same content-hashed runtime assets that were tested locally. The live site and its Ready offline state were also checked in the cloud browser.
 
 Passed in Chromium and WebKit 26 with touch/mobile viewport emulation (2026-12-05):
 

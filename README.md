@@ -4,7 +4,7 @@ Folio is a small, iPhone-first **PDF ↔ EPUB converter**. It runs in your brows
 
 ## Use on iPhone
 
-Open the GitHub Pages app in Safari. Choose a file using the native Files picker, tap Convert, then tap **Save to Files**. On supported iOS versions this opens the system share sheet; choose **Save to Files** there. A separate **Download a copy** control remains available when file sharing is unsupported or fails. Cancelling the share sheet keeps the output available.
+Open [Folio](https://asre1212.github.io/pdf-epub-converter-/) in Safari. Choose a file using the native Files picker, tap Convert, then tap **Save to Files**. On supported iOS versions this opens the system share sheet; choose **Save to Files** there. A separate **Download a copy** control remains available when file sharing is unsupported or fails. Cancelling the share sheet keeps the output available.
 
 Use Safari → Share → **Add to Home Screen** to install. Wait for **Ready offline** before going offline. Initial offline setup caches about 9 MB of app libraries, fonts, character maps, and decoders. Documents and conversion results are never put in the service worker cache or persisted by the app. Save a result before closing/reloading; iOS can evict app memory or offline storage.
 
