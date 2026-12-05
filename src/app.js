@@ -12,6 +12,8 @@ function report(value,label){$('progress').value=value;$('progress-label').textC
 function clearOutput(){output=null;if(downloadUrl)URL.revokeObjectURL(downloadUrl);downloadUrl=null;}
 function reset(){clearOutput();selected=null;kind=null;$('file').value='';clearError();view('choose-area');tryUpdate();}
 function tryUpdate(){if(waiting){$('update').hidden=false;$('apply-update').disabled=busy;if(safe())waiting.postMessage({type:'CHECK_SAFE'});}}
+function conversionNote(){$('conversion-note').textContent=kind==='pdf'?($('searchable').checked?'Extracts real PDF text into reflowable paragraphs. Scans stay images, and detected figures keep a page-image reference. Check the conversion notes.':'Every page becomes an image in a fixed-layout EPUB. Scans are included; text won’t reflow or become searchable.'):'Chapters become a readable PDF with text and supported embedded images. Complex book layouts are simplified.';}
+$('searchable').addEventListener('change',conversionNote);
 $('file').addEventListener('change',async e=>{
  const file=e.target.files?.[0];if(!file)return;clearError();
  try{
@@ -20,7 +22,7 @@ $('file').addEventListener('change',async e=>{
   const detected=first.includes('%PDF-')?'pdf':b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4?'epub':null;
   if(!detected)throw new Error('This doesn’t look like a PDF or EPUB. Renaming a file won’t convert its format.');
   selected=file;kind=detected;$('type').textContent=kind.toUpperCase();$('selected-name').textContent=file.name;$('selected-meta').textContent=`${size(file.size)} · ${kind.toUpperCase()} detected`;
-  $('conversion-note').textContent=kind==='pdf'?'Every page becomes an image in a fixed-layout EPUB. Scans are included; text won’t reflow.':'Chapters become a readable PDF with text and supported embedded images. Complex book layouts are simplified.';
+  $('searchable').checked=false;$('pdf-options').hidden=kind!=='pdf';conversionNote();
   $('convert').replaceChildren(document.createTextNode('Convert to '+(kind==='pdf'?'EPUB':'PDF')+' '));const arrow=document.createElement('span');arrow.textContent='→';arrow.setAttribute('aria-hidden','true');$('convert').append(arrow);view('selection');
  }catch(e){selected=null;kind=null;$('file').value='';view('choose-area');error(e.message);}
 });
@@ -39,10 +41,10 @@ $('convert').onclick=async()=>{
  try{
   const signal=aborter.signal;let result;
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-  if(kind==='pdf')result=await pdfToEpub(selected,title,signal,report);
+  if(kind==='pdf')result=await pdfToEpub(selected,title,signal,report,{mode:$('searchable').checked?'reflow':'fixed'});
   else {const book=await epubToDefinition(selected,title,signal,report);report(80,'Laying out your PDF');await new Promise(r=>setTimeout(r,0));if(signal.aborted)throw new DOMException('Cancelled','AbortError');const blob=await createPdf(book.definition,book.imageBlobs,signal);if(blob.size>MAX_OUTPUT)throw new Error('The PDF exceeds the separate 256 MB output safety limit. Split the EPUB first.');result={blob,info:`${book.chapters} reading-order sections · ${book.images} embedded images`,warnings:book.warnings};}
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');clearOutput();output={...result,name};downloadUrl=URL.createObjectURL(result.blob);
-  $('result-name').textContent=name;$('result-info').textContent=result.info+' · '+size(result.blob.size);$('save-status').textContent='';$('warnings').hidden=!result.warnings.length;$('warning-list').replaceChildren(...result.warnings.map(s=>{const li=document.createElement('li');li.textContent=s;return li}));view('result');
+  $('result-name').textContent=name;$('result-info').textContent=result.info+' · '+size(result.blob.size);$('result-note').textContent=result.notice||'';$('result-note').hidden=!result.notice;$('save-status').textContent='';$('warnings').hidden=!result.warnings.length;$('warning-list').replaceChildren(...result.warnings.map(s=>{const li=document.createElement('li');li.textContent=s;return li}));view('result');
  }catch(e){view('selection');if(e.name==='AbortError')$('notice').textContent='Conversion cancelled. Your original file is unchanged.';else error(e.message?.includes('maximum allowed size')?'An image exceeds the safe 16 megapixel limit. Resize the PDF’s images and try again.':e.message||'Something went wrong. Try a smaller, unprotected file.');}
  finally{busy=false;aborter=null;tryUpdate();}
 };
