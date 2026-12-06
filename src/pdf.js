@@ -1,9 +1,10 @@
+import {createOcrSession,needsOcr,ocrText,rasterForOcr} from './ocr.js';
 import {importPdfNavigation} from './pdf-nav.js';
 import { BlobZip } from './blob-zip.js';
 import { checkInput, checkAbort, MiB, MAX_MARKUP_BYTES } from './limits.js';
 import { readPdfText, layoutPdfText, hasPageVisuals } from './pdf-text.js';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkContents=false}={}){
+export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkContents=false,ocr=false}={}){
  checkInput(file); checkAbort(signal);
  const pdfjs=await import(new URL('./vendor/pdf.mjs',import.meta.url).href);pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
  const base=new URL('./vendor/',import.meta.url).href;
@@ -20,7 +21,7 @@ export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkCon
   }).catch(error=>{rangeFailure=error;destroy().catch(()=>{});});
  };
  const task=pdfjs.getDocument({range,rangeChunkSize:256*1024,length:file.size,isEvalSupported:false,enableXfa:false,enableHWA:false,enableWebGPU:false,cMapUrl:base+'cmaps/',cMapPacked:true,standardFontDataUrl:base+'standard_fonts/',wasmUrl:base+'wasm/',stopAtErrors:true,maxImageSize:16e6,canvasMaxAreaInBytes:16*1024*1024,useSystemFonts:false,disableAutoFetch:true,disableStream:true});
- let cancelText=null,closing=null;const destroy=()=>closing??=(async()=>{await cancelText?.();await task.destroy()})();const cancel=()=>{destroy().catch(()=>{})};signal.addEventListener('abort',cancel,{once:true});
+ let ocrSession=null;let cancelText=null,closing=null;const destroy=()=>closing??=(async()=>{await cancelText?.();await task.destroy()})();const cancel=()=>{destroy().catch(()=>{})};signal.addEventListener('abort',cancel,{once:true});
  try{
   const doc=await task.promise;if(signal.aborted)throw new DOMException('Cancelled','AbortError');
   const permissions=await doc.getPermissions();if(permissions&&!(permissions.has?.(pdfjs.PermissionFlag.COPY)??permissions.includes?.(pdfjs.PermissionFlag.COPY)))throw new Error('This PDF restricts copying. Use an unrestricted copy from its author.');
@@ -28,7 +29,7 @@ export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkCon
   const archive=new BlobZip(signal);
   await archive.add('mimetype','application/epub+zip');
   await archive.add('META-INF/container.xml','<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
-  const reflow=mode!=='fixed';let textPages=0,imageOnlyPages=0,visualPages=0,markupBytes=0,language='und';
+  const reflow=mode!=='fixed';let ocrAttempts=0,ocrPages=0;let textPages=0,imageOnlyPages=0,visualPages=0,markupBytes=0,language='und';
   let manifest='',spine='',nav='';
   for(let i=1;i<=doc.numPages;i++){
    if(signal.aborted)throw new DOMException('Cancelled','AbortError');progress(5+Math.round(85*(i-1)/doc.numPages),`${reflow?'Reading':'Rendering'} page ${i} of ${doc.numPages}`);
@@ -37,8 +38,9 @@ export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkCon
    let extracted=null,laidOut=null,image=null,needsVisual=!reflow;
    if(reflow){
     extracted=await readPdfText(page,unit,signal,fn=>{cancelText=fn});checkAbort(signal);if(rangeFailure)throw rangeFailure;
+    let operators=null;if(ocr){operators=await page.getOperatorList();checkAbort(signal);if(needsOcr(extracted,unit,operators,pdfjs.OPS)){ocrAttempts++;ocrSession??=createOcrSession(signal,label=>progress(5+Math.round(85*(i-1)/doc.numPages),`Page ${i} of ${doc.numPages} · ${label}`));const scan=await rasterForOcr(page,unit,pdfjs,signal);const data=await ocrSession.recognize(scan.blob,label=>progress(5+Math.round(85*(i-1)/doc.numPages),`Page ${i} of ${doc.numPages} · ${label}`));extracted=ocrText(data,scan.width,scan.height,scan.viewport,extracted);if(extracted.ocrUsed)ocrPages++;}}
     if(extracted.usable){
-     const operators=await page.getOperatorList();checkAbort(signal);const fontNames={};
+     operators??=await page.getOperatorList();checkAbort(signal);const fontNames={};
      for(const item of extracted.items)if(!fontNames[item.font]){fontNames[item.font]=extracted.styles[item.font]?.fontFamily||'';if(page.commonObjs.has(item.font)){const font=page.commonObjs.get(item.font);fontNames[item.font]+=(font.bold||font.black?' bold':'')+(font.italic?' italic':'');}}
      navigation?.attachText(extracted.items,pageLinks);laidOut=layoutPdfText(extracted,unit.width,fontNames);textPages++;needsVisual=extracted.unusual||hasPageVisuals(operators,pdfjs.OPS);
      if(language==='und'&&extracted.lang!=='und')language=extracted.lang;
@@ -60,7 +62,8 @@ export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkCon
    }
    const lang=reflow?extracted.lang:'en';let content;
    if(reflow){
-    const imageHtml=image?`<figure><img src="images/page-${i}.${image.extension}" alt="${extracted.usable?'Visual reference':'Page image'} for source page ${i}"/><figcaption>${extracted.usable?'Page image reference: figures and original layout. Text inside this image is not made searchable by Folio.':'No usable selectable text was found on this page. Its image is retained; OCR is not included.'}</figcaption></figure>`:'';
+    const caption=extracted.usable?('Page image reference: figures and original layout. '+(extracted.ocrUsed?'OCR text is included above; check it against this original image.':'Text inside this image is not made searchable by Folio.')):('No usable selectable text was found on this page. Its image is retained; '+(ocr?'English OCR did not find enough reliable text.':'OCR is not included.'));
+    const imageHtml=image?`<figure><img src="images/page-${i}.${image.extension}" alt="${extracted.usable?'Visual reference':'Page image'} for source page ${i}"/><figcaption>${caption}</figcaption></figure>`:'';
     if(extracted.usable&&image)visualPages++;
     content=`<p class="source-page">Source page ${i}</p>${laidOut?.html||''}${imageHtml}${navigation?.fallbackLinks(pageLinks)||''}`;
    }else content=`<img src="images/page-${i}.${image.extension}" alt="Page ${i} of ${esc(title)}"/>${navigation?.overlays(pageLinks,unit)||''}`;
@@ -78,12 +81,13 @@ export async function pdfToEpub(file,title,signal,progress,{mode='fixed',linkCon
   await archive.add('EPUB/package.opf',`<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${uid}</dc:identifier><dc:title>${esc(title)}</dc:title><dc:language>${reflow?language:'en'}</dc:language><meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d+Z$/,'Z')}</meta><meta property="rendition:layout">${reflow?'reflowable':'pre-paginated'}</meta>${reflow?'':'<meta property="rendition:orientation">auto</meta><meta property="rendition:spread">none</meta>'}</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${manifest}</manifest><spine>${spine}</spine></package>`);
   if(reflow){
    const warnings=['Paragraphs, headings and reading order are inferred. Complex columns, tables, mathematics, rotated/vertical text and PDF font encodings may be imperfect. Leave the searchable-text option unchecked for the original page layout.'];
+   if(ocr)warnings.push(`English OCR attempted on ${ocrAttempts} page(s), used on ${ocrPages}; existing native text was reused. Recognition can contain errors; original image references are retained. Other languages, handwriting and complex layouts are not reliable.`);
    if(navigation)warnings.push(navigation.note());
-   if(imageOnlyPages)warnings.push(`${imageOnlyPages} page(s) had no usable selectable text and remain page images. Their text is not searchable; OCR is not included.`);
-   if(visualPages)warnings.push(`${visualPages} text page(s) include a page-image reference to retain detected figures or complex visuals. Text inside these images is not OCR’d.`);
-   const notice=!textPages?'No searchable text was found. All pages remain images; OCR is not included.':imageOnlyPages||visualPages?'Only extracted PDF text is searchable. Retained page images and figures are not OCR’d.':'';
+   if(imageOnlyPages)warnings.push(`${imageOnlyPages} page(s) had no usable selectable text and remain page images. Their text is not searchable; ${ocr?'English OCR was insufficient.':'OCR is not included.'}`);
+   if(visualPages)warnings.push(`${visualPages} text page(s) include a page-image reference to retain detected figures or complex visuals. ${ocr?'Review any recognized text against these images.':'Text inside these images is not OCR’d.'}`);
+   const notice=ocr?`English OCR: ${ocrPages} page(s) recognized; ${imageOnlyPages} remain image-only. Check recognition against the retained originals.`:!textPages?'No searchable text was found. All pages remain images; OCR is not included.':imageOnlyPages||visualPages?'Only extracted PDF text is searchable. Retained page images and figures are not OCR’d.':'';
    return {blob:archive.finish(),info:textPages?`${doc.numPages} pages · ${textPages} with extracted text · ${imageOnlyPages} image-only`:`${doc.numPages} pages · images only — not searchable`,notice,warnings};
   }
   return {blob:archive.finish(),info:`${doc.numPages} pages preserved · fixed-layout EPUB`,warnings:[...(navigation?[navigation.note()]:[]),'Pages are images. Text does not reflow, and is not searchable. Image resolution is limited to 4 megapixels per page.']};
- }catch(e){if(rangeFailure)throw rangeFailure;if(signal.aborted)throw new DOMException('Cancelled','AbortError');if(e.name==='PasswordException')throw new Error('This PDF is password protected. Open an unprotected copy you’re authorized to use. Folio doesn’t remove passwords.');throw e;}finally{signal.removeEventListener('abort',cancel);await destroy();}
+ }catch(e){if(rangeFailure)throw rangeFailure;if(signal.aborted)throw new DOMException('Cancelled','AbortError');if(e.name==='PasswordException')throw new Error('This PDF is password protected. Open an unprotected copy you’re authorized to use. Folio doesn’t remove passwords.');throw e;}finally{ocrSession?.close();signal.removeEventListener('abort',cancel);await destroy();}
 }
