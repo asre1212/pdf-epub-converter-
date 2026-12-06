@@ -3,3 +3,5 @@
 #pdf-options{text-align:left;border:1px solid #dce3d7;border-radius:9px;padding:10px 12px;margin:0 0 15px}.text-option{display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;font-weight:550;cursor:pointer}.text-option input{width:19px;height:19px;flex-shrink:0;accent-color:#2c523f}.text-option input:focus-visible{outline:3px solid #ba9569;outline-offset:4px}#searchable-help{margin:3px 0 4px;color:#65745e}.result-note{background:#f8f3e7;color:#786440;padding:10px;border-radius:8px}
 
 #pdf-nav-options{text-align:left;border:1px solid #dce3d7;border-radius:9px;padding:10px 12px;margin:0 0 15px}#link-contents-help{margin:3px 0 4px;color:#65745e}
+
+#pdf-chapter-options{text-align:left;border:1px solid #dce3d7;border-radius:9px;padding:10px 12px;margin:0 0 15px}#auto-chapters-help{margin:3px 0 4px;color:#65745e}

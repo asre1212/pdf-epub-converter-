@@ -14,8 +14,8 @@ export async function readPdfText(page,viewport,signal,setCancel=()=>{}){
  try{while(true){checkAbort(signal);const {done,value}=await reader.read();if(done)break;
   Object.assign(styles,value.styles||{});if(value.lang&&/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/i.test(value.lang))lang=value.lang;
   for(const item of value.items||[]){if(typeof item.str!=='string'||!item.str.trim())continue;
-   working+=192+item.str.length*2;if(working>8*MiB)throw new Error('A PDF page exceeds the 8 MB text-working budget. Uncheck the searchable-text option or split the PDF.');
-   textBytes+=encoder.encode(xmlText(item.str)).byteLength;if(textBytes>2*MiB)throw new Error('A PDF page exceeds the 2 MB extracted-text markup budget. Uncheck the searchable-text option or split the PDF.');
+   working+=192+item.str.length*2;if(working>8*MiB)throw new Error('A PDF page exceeds the 8 MB text-working budget. Uncheck searchable text and automatic bookmarks, or split the PDF.');
+   textBytes+=encoder.encode(xmlText(item.str)).byteLength;if(textBytes>2*MiB)throw new Error('A PDF page exceeds the 2 MB extracted-text markup budget. Uncheck searchable text and automatic bookmarks, or split the PDF.');
    const t=multiply(viewport.transform,item.transform);const size=Math.max(1,Math.hypot(t[2],t[3])||item.height||12);
    if(Math.abs(t[1])>Math.abs(t[0])*.15||styles[item.fontName]?.vertical)unusual=true;
    items.push({text:item.str.replace(/[\r\n\t\f]/g,' ').replace(/[\u0000-\u0008\u000b\u000e-\u001f]/g,'\ufffd'),x:t[4],y:t[5],end:t[4]+Math.abs(item.width*viewport.scale),size,font:item.fontName,dir:item.dir||'ltr',eol:!!item.hasEOL});

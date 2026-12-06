@@ -22,7 +22,7 @@ $('file').addEventListener('change',async e=>{
   const detected=first.includes('%PDF-')?'pdf':b[0]===80&&b[1]===75&&b[2]===3&&b[3]===4?'epub':null;
   if(!detected)throw new Error('This doesn’t look like a PDF or EPUB. Renaming a file won’t convert its format.');
   selected=file;kind=detected;$('type').textContent=kind.toUpperCase();$('selected-name').textContent=file.name;$('selected-meta').textContent=`${size(file.size)} · ${kind.toUpperCase()} detected`;
-  $('searchable').checked=false;$('ocr').checked=false;$('ocr').disabled=true;$('link-contents').checked=false;$('pdf-nav-options').hidden=kind!=='pdf';$('pdf-options').hidden=kind!=='pdf';conversionNote();
+  $('auto-chapters').checked=false;$('pdf-chapter-options').hidden=kind!=='pdf';$('searchable').checked=false;$('ocr').checked=false;$('ocr').disabled=true;$('link-contents').checked=false;$('pdf-nav-options').hidden=kind!=='pdf';$('pdf-options').hidden=kind!=='pdf';conversionNote();
   $('convert').replaceChildren(document.createTextNode('Convert to '+(kind==='pdf'?'EPUB':'PDF')+' '));const arrow=document.createElement('span');arrow.textContent='→';arrow.setAttribute('aria-hidden','true');$('convert').append(arrow);view('selection');
  }catch(e){selected=null;kind=null;$('file').value='';view('choose-area');error(e.message);}
 });
@@ -41,7 +41,7 @@ $('convert').onclick=async()=>{
  try{
   const signal=aborter.signal;let result;
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-  if(kind==='pdf')result=await pdfToEpub(selected,title,signal,report,{mode:$('searchable').checked?'reflow':'fixed',linkContents:$('link-contents').checked,ocr:$('ocr').checked&&$('searchable').checked});
+  if(kind==='pdf')result=await pdfToEpub(selected,title,signal,report,{mode:$('searchable').checked?'reflow':'fixed',linkContents:$('link-contents').checked,ocr:$('ocr').checked&&$('searchable').checked,autoChapters:$('auto-chapters').checked});
   else {const book=await epubToDefinition(selected,title,signal,report);report(80,'Laying out your PDF');await new Promise(r=>setTimeout(r,0));if(signal.aborted)throw new DOMException('Cancelled','AbortError');const blob=await createPdf(book.definition,book.imageBlobs,signal);if(blob.size>MAX_OUTPUT)throw new Error('The PDF exceeds the separate 256 MB output safety limit. Split the EPUB first.');result={blob,info:`${book.chapters} reading-order sections · ${book.images} embedded images`,warnings:book.warnings};}
   if(signal.aborted)throw new DOMException('Cancelled','AbortError');clearOutput();output={...result,name};downloadUrl=URL.createObjectURL(result.blob);
   $('result-name').textContent=name;$('result-info').textContent=result.info+' · '+size(result.blob.size);$('result-note').textContent=result.notice||'';$('result-note').hidden=!result.notice;$('save-status').textContent='';$('warnings').hidden=!result.warnings.length;$('warning-list').replaceChildren(...result.warnings.map(s=>{const li=document.createElement('li');li.textContent=s;return li}));view('result');

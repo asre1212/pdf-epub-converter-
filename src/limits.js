@@ -12,3 +12,9 @@ export function checkAbort(signal) {
   if (signal?.aborted) throw new DOMException('Conversion cancelled', 'AbortError');
 }
 export const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
+
+// Some PDF.js metadata/operator promises do not settle after document destruction.
+// Reject the caller on abort while the owning document still performs normal teardown.
+export function abortable(promise,signal){
+ return new Promise((resolve,reject)=>{const cleanup=()=>signal.removeEventListener('abort',cancel);const cancel=()=>{cleanup();reject(new DOMException('Conversion cancelled','AbortError'));};Promise.resolve(promise).then(value=>{cleanup();resolve(value)},error=>{cleanup();reject(error)});if(signal.aborted)cancel();else signal.addEventListener('abort',cancel,{once:true});});
+}
