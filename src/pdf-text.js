@@ -30,10 +30,10 @@ export async function readPdfText(page,viewport,signal,setCancel=()=>{}){
  const bad=(text.match(/[\ufffd\ue000-\uf8ff]/gu)||[]).length;
  return{items,styles,lang,unusual:unusual||bad>0,usable:useful>0&&bad<=Math.max(1,useful*.15)};
 }
-function addRun(runs,text,style){if(!text)return;const last=runs.at(-1);if(last&&last.bold===style.bold&&last.italic===style.italic)last.text+=text;else runs.push({text,...style});}
+function addRun(runs,text,style){if(!text)return;const last=runs.at(-1);if(last&&last.bold===style.bold&&last.italic===style.italic&&last.href===style.href)last.text+=text;else runs.push({text,...style});}
 function lineRuns(line,fontNames){
  const rtl=line.items.filter(i=>i.dir==='rtl').length>line.items.length/2;const items=line.items.slice().sort((a,b)=>rtl?b.x-a.x:a.x-b.x);const runs=[];let previous=null;
- for(const item of items){const family=fontNames[item.font]||'';const style={bold:/bold|black|heavy|demi/i.test(family),italic:/italic|oblique/i.test(family)};
+ for(const item of items){const family=fontNames[item.font]||'';const style={href:item.href,bold:/bold|black|heavy|demi/i.test(family),italic:/italic|oblique/i.test(family)};
   let text=item.text.replace(/\s+/g,' ');if(previous){const gap=rtl?previous.x-item.end:item.x-previous.end;const before=runs.at(-1)?.text||'';
    if(!/\s$/.test(before)&&!/^\s/.test(text)&&gap>Math.min(previous.size,item.size)*.12&&!(isCjk(before.at(-1))&&isCjk(text[0])&&gap<item.size*.6))addRun(runs,' ',{});
   }addRun(runs,text,style);previous=item;
@@ -41,7 +41,7 @@ function lineRuns(line,fontNames){
  if(runs.length){runs[0].text=runs[0].text.trimStart();runs.at(-1).text=runs.at(-1).text.trimEnd();}
  return{runs,rtl,text:runs.map(r=>r.text).join('')};
 }
-function renderedRuns(runs){return runs.map(r=>{let s=xmlText(r.text);if(r.italic)s='<em>'+s+'</em>';if(r.bold)s='<strong>'+s+'</strong>';return s;}).join('');}
+function renderedRuns(runs){return runs.map(r=>{let s=xmlText(r.text);if(r.italic)s='<em>'+s+'</em>';if(r.bold)s='<strong>'+s+'</strong>';if(r.href)s='<a href="'+r.href+'">'+s+'</a>';return s;}).join('');}
 export function layoutPdfText(extracted,width,fontNames={}){
  if(!extracted.usable)return{html:'',columns:false};
  const rows=[];const sorted=extracted.items.slice().sort((a,b)=>a.y-b.y||a.x-b.x);
